@@ -1,0 +1,32 @@
+# ComfyUI (wird bei Installation erstellt)
+ComfyUI/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+ENV/
+
+# Logs
+*.log
+nohup.out
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temporäre Dateien
+*.tmp
+*.temp
+.cache/
+
