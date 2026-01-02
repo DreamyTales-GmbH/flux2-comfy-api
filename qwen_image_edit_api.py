@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-FLUX.2-dev ComfyUI API Client
-Einfache Python-Schnittstelle für Text-to-Image und Image-to-Image Generierung
+Qwen-Image-Edit 2511 ComfyUI API Client
+Mit Lightning (4-Step Inferenz, FP8)
+Optimiert für 31.8 GB VRAM
 """
 
 import requests
@@ -10,11 +11,22 @@ import time
 import uuid
 import os
 import shutil
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Tuple
 
 
-class Flux2API:
-    """API Client für FLUX.2-dev über ComfyUI"""
+class QwenImageEditAPI:
+    """API Client für Qwen-Image-Edit 2511 über ComfyUI"""
+    
+    # Unterstützte Bildgrößen für Qwen-Image-Edit 2511
+    SUPPORTED_RESOLUTIONS = {
+        "1:1": (1328, 1328),
+        "16:9": (1664, 928),
+        "9:16": (928, 1664),
+        "4:3": (1472, 1104),
+        "3:4": (1104, 1472),
+        "3:2": (1584, 1056),
+        "2:3": (1056, 1584),
+    }
     
     def __init__(self, base_url: str = "http://localhost:8188"):
         self.base_url = base_url.rstrip("/")
@@ -59,27 +71,20 @@ class Flux2API:
             
         raise TimeoutError(f"Generation timed out after {timeout}s")
     
-    def _build_base_workflow(self, model: str = "Q2_K") -> Dict:
-        """Basis-Workflow erstellen"""
-        model_file = f"flux2-dev-{model}.gguf"
+    def get_resolution(self, aspect_ratio: str = "1:1") -> Tuple[int, int]:
+        """
+        Hole optimale Auflösung für Aspect Ratio
         
-        return {
-            "model_loader": {
-                "class_type": "UnetLoaderGGUF",
-                "inputs": {"unet_name": model_file}
-            },
-            "clip_loader": {
-                "class_type": "CLIPLoader",
-                "inputs": {
-                    "clip_name": "mistral_3_small_flux2_fp8.safetensors",
-                    "type": "flux2"
-                }
-            },
-            "vae_loader": {
-                "class_type": "VAELoader",
-                "inputs": {"vae_name": "flux2-vae.safetensors"}
-            }
-        }
+        Args:
+            aspect_ratio: "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"
+            
+        Returns:
+            (width, height) Tuple
+        """
+        if aspect_ratio not in self.SUPPORTED_RESOLUTIONS:
+            raise ValueError(f"Unsupported aspect ratio: {aspect_ratio}. "
+                           f"Supported: {list(self.SUPPORTED_RESOLUTIONS.keys())}")
+        return self.SUPPORTED_RESOLUTIONS[aspect_ratio]
     
     def get_system_stats(self) -> Dict:
         """System-Status abrufen"""
@@ -89,25 +94,25 @@ class Flux2API:
     def text_to_image(
         self,
         prompt: str,
-        width: int = 1024,
-        height: int = 1024,
-        steps: int = 10,
-        cfg: float = 3.5,
+        aspect_ratio: str = "1:1",
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        steps: int = 4,
+        cfg: float = 1.0,
         seed: Optional[int] = None,
-        model: str = "Q4_K_M",
-        filename_prefix: str = "flux2_txt2img"
+        filename_prefix: str = "qwen_txt2img"
     ) -> Dict[str, Any]:
         """
-        Text-to-Image Generierung
+        Text-to-Image Generierung mit Qwen-Image 2511 Lightning
         
         Args:
             prompt: Textbeschreibung des gewünschten Bildes
-            width: Bildbreite (default: 1024)
-            height: Bildhöhe (default: 1024)
-            steps: Anzahl der Sampling-Schritte (default: 10)
-            cfg: Classifier-Free Guidance Scale (default: 3.5)
+            aspect_ratio: Bildformat - "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"
+            width: Bildbreite (überschreibt aspect_ratio)
+            height: Bildhöhe (überschreibt aspect_ratio)
+            steps: Anzahl der Sampling-Schritte (default: 4 - Lightning optimiert)
+            cfg: Classifier-Free Guidance Scale (default: 1.0 für Lightning)
             seed: Random Seed (default: zufällig)
-            model: GGUF Modell - "Q2_K" oder "Q4_K_M" (default: Q4_K_M)
             filename_prefix: Präfix für Dateiname
             
         Returns:
@@ -115,37 +120,43 @@ class Flux2API:
         """
         if seed is None:
             seed = int(time.time() * 1000) % (2**32)
-            
-        model_file = f"flux2-dev-{model}.gguf"
         
+        # Auflösung bestimmen
+        if width is None or height is None:
+            width, height = self.get_resolution(aspect_ratio)
+        
+        # Workflow für Text-to-Image mit fusioniertem Lightning Model
         workflow = {
             "1": {
-                "class_type": "UnetLoaderGGUF",
-                "inputs": {"unet_name": model_file}
-            },
-            "2": {
                 "class_type": "CLIPLoader",
                 "inputs": {
-                    "clip_name": "mistral_3_small_flux2_fp8.safetensors",
-                    "type": "flux2"
+                    "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+                    "type": "qwen_image"
+                }
+            },
+            "2": {
+                "class_type": "UNETLoader",
+                "inputs": {
+                    "unet_name": "qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui.safetensors",
+                    "weight_dtype": "fp8_e4m3fn"
                 }
             },
             "3": {
                 "class_type": "VAELoader",
-                "inputs": {"vae_name": "flux2-vae.safetensors"}
+                "inputs": {"vae_name": "qwen_image_vae.safetensors"}
             },
             "4": {
                 "class_type": "CLIPTextEncode",
-                "inputs": {"text": prompt, "clip": ["2", 0]}
+                "inputs": {"text": prompt, "clip": ["1", 0]}
             },
             "5": {
-                "class_type": "EmptyFlux2LatentImage",
+                "class_type": "EmptyLatentImage",
                 "inputs": {"width": width, "height": height, "batch_size": 1}
             },
             "6": {
                 "class_type": "KSampler",
                 "inputs": {
-                    "model": ["1", 0],
+                    "model": ["2", 0],
                     "positive": ["4", 0],
                     "negative": ["4", 0],
                     "latent_image": ["5", 0],
@@ -181,7 +192,10 @@ class Flux2API:
             "prompt_id": prompt_id,
             "generation_time": generation_time,
             "seed": seed,
-            "model": model
+            "width": width,
+            "height": height,
+            "steps": steps,
+            "model": "qwen_image_edit_2511_lightning_fp8"
         }
     
     def image_to_image(
@@ -189,70 +203,75 @@ class Flux2API:
         input_image: str,
         prompt: str,
         denoise: float = 0.65,
-        steps: int = 10,
-        cfg: float = 3.5,
+        steps: int = 4,
+        cfg: float = 1.0,
         seed: Optional[int] = None,
-        model: str = "Q2_K",
-        filename_prefix: str = "flux2_img2img"
+        filename_prefix: str = "qwen_img2img"
     ) -> Dict[str, Any]:
         """
-        Image-to-Image Generierung
+        Image-to-Image Bearbeitung mit Qwen-Image-Edit 2511 Lightning
         
         Args:
             input_image: Pfad zum Input-Bild (muss in ComfyUI/input/ liegen)
             prompt: Textbeschreibung der gewünschten Änderungen
             denoise: Stärke der Änderung (0.0 = keine, 1.0 = komplett neu)
-            steps: Anzahl der Sampling-Schritte (default: 10)
-            cfg: Classifier-Free Guidance Scale (default: 3.5)
+            steps: Anzahl der Sampling-Schritte (default: 4 - Lightning optimiert)
+            cfg: Classifier-Free Guidance Scale (default: 1.0 für Lightning)
             seed: Random Seed (default: zufällig)
-            model: GGUF Modell - "Q2_K" empfohlen für Img2Img (default: Q2_K)
             filename_prefix: Präfix für Dateiname
             
         Returns:
             Dict mit filename, generation_time, etc.
             
         Note:
-            Für Img2Img wird Q2_K empfohlen, da Q4_K_M + FP8 Encoder > 32GB VRAM benötigt
+            VRAM-Verbrauch mit fusioniertem Lightning FP8 Model:
+            - Diffusion Model (Lightning+FP8): ~19 GB
+            - Text Encoder FP8:                ~9 GB
+            - VAE:                             ~0.3 GB
+            - Total:                           ~28.3 GB
+            - Headroom in 31.8 GB:             ~3.5 GB
         """
         if seed is None:
             seed = int(time.time() * 1000) % (2**32)
             
         # Nur Dateiname für ComfyUI
         image_name = os.path.basename(input_image)
-        model_file = f"flux2-dev-{model}.gguf"
         
         workflow = {
             "1": {
-                "class_type": "UnetLoaderGGUF",
-                "inputs": {"unet_name": model_file}
-            },
-            "2": {
                 "class_type": "CLIPLoader",
                 "inputs": {
-                    "clip_name": "mistral_3_small_flux2_fp8.safetensors",
-                    "type": "flux2"
+                    "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+                    "type": "qwen_image"
+                }
+            },
+            "2": {
+                "class_type": "UNETLoader",
+                "inputs": {
+                    "unet_name": "qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui.safetensors",
+                    "weight_dtype": "fp8_e4m3fn"
                 }
             },
             "3": {
                 "class_type": "VAELoader",
-                "inputs": {"vae_name": "flux2-vae.safetensors"}
+                "inputs": {"vae_name": "qwen_image_vae.safetensors"}
             },
             "4": {
                 "class_type": "CLIPTextEncode",
-                "inputs": {"text": prompt, "clip": ["2", 0]}
+                "inputs": {"text": prompt, "clip": ["1", 0]}
             },
-            "10": {
+            "9": {
                 "class_type": "LoadImage",
                 "inputs": {"image": image_name}
             },
             "11": {
                 "class_type": "VAEEncode",
-                "inputs": {"pixels": ["10", 0], "vae": ["3", 0]}
+                "inputs": {"pixels": ["9", 0], "vae": ["3", 0]}
             },
             "6": {
                 "class_type": "KSampler",
                 "inputs": {
-                    "model": ["1", 0],
+                    "model": ["2", 0],
                     "positive": ["4", 0],
                     "negative": ["4", 0],
                     "latent_image": ["11", 0],
@@ -289,7 +308,8 @@ class Flux2API:
             "generation_time": generation_time,
             "seed": seed,
             "denoise": denoise,
-            "model": model
+            "steps": steps,
+            "model": "qwen_image_edit_2511_lightning_fp8"
         }
     
     def upload_image(self, image_path: str, comfyui_input_dir: str = "ComfyUI/input") -> str:
@@ -311,26 +331,54 @@ class Flux2API:
         
         shutil.copy2(image_path, dest_path)
         return filename
+    
+    def download_image(self, filename: str, output_path: str) -> str:
+        """
+        Lade generiertes Bild herunter
+        
+        Args:
+            filename: Dateiname des generierten Bildes
+            output_path: Lokaler Speicherpfad
+            
+        Returns:
+            Pfad zum heruntergeladenen Bild
+        """
+        response = requests.get(f"{self.base_url}/view", params={"filename": filename})
+        response.raise_for_status()
+        
+        with open(output_path, "wb") as f:
+            f.write(response.content)
+            
+        return output_path
 
 
 # Beispiel-Verwendung
 if __name__ == "__main__":
-    api = Flux2API()
+    api = QwenImageEditAPI()
     
     # System-Status
     print("System Stats:")
-    stats = api.get_system_stats()
-    device = stats["devices"][0]
-    print(f"  GPU: {device['name']}")
-    print(f"  VRAM: {device['vram_total'] / 1024**3:.1f} GB")
-    print()
+    try:
+        stats = api.get_system_stats()
+        device = stats["devices"][0]
+        print(f"  GPU: {device['name']}")
+        print(f"  VRAM: {device['vram_total'] / 1024**3:.1f} GB")
+    except Exception as e:
+        print(f"  ❌ Server nicht erreichbar: {e}")
+        print("  Starte mit: ./start_server.sh")
+        exit(1)
     
-    # Text-to-Image Test
-    print("Text-to-Image Test...")
+    print()
+    print("Unterstützte Auflösungen:")
+    for ratio, (w, h) in api.SUPPORTED_RESOLUTIONS.items():
+        print(f"  {ratio}: {w}x{h}")
+    
+    print()
+    print("Text-to-Image Test (Lightning 4-Steps)...")
     result = api.text_to_image(
         prompt="A majestic red cat wearing a golden crown, photorealistic, 8k",
-        steps=10,
+        aspect_ratio="1:1",
+        steps=4,
         seed=42
     )
     print(f"  ✅ {result['filename']} ({result['generation_time']:.1f}s)")
-

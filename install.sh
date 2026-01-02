@@ -1,11 +1,12 @@
 #!/bin/bash
-# FLUX.2-dev ComfyUI API - Installation Script
-# Für NVIDIA GPUs mit 24-32GB VRAM
+# Qwen-Image-Edit 2511 ComfyUI API - Installation Script
+# Optimiert für 31.8 GB VRAM mit Lightning (4 Steps)
 
 set -e
 
 echo "=============================================="
-echo "  FLUX.2-dev ComfyUI API - Installation"
+echo "  Qwen-Image-Edit 2511 ComfyUI API"
+echo "  mit Lightning (4 Steps, FP8)"
 echo "=============================================="
 echo ""
 
@@ -42,6 +43,14 @@ log "✅ $PYTHON_VERSION"
 INSTALL_DIR="$(pwd)"
 log "📁 Installationsverzeichnis: $INSTALL_DIR"
 
+# Lösche alte FLUX2-Modelle falls vorhanden
+if [ -d "ComfyUI/models/diffusion_models" ]; then
+    log "🗑️  Lösche alte FLUX2-Modelle..."
+    rm -f ComfyUI/models/diffusion_models/flux2-*.gguf 2>/dev/null || true
+    rm -f ComfyUI/models/text_encoders/mistral_*.safetensors 2>/dev/null || true
+    rm -f ComfyUI/models/vae/flux2-*.safetensors 2>/dev/null || true
+fi
+
 # ComfyUI klonen
 if [ ! -d "ComfyUI" ]; then
     log "📦 Klone ComfyUI..."
@@ -57,7 +66,7 @@ pip install -r requirements.txt -q
 pip install gguf -q
 cd ..
 
-# ComfyUI-GGUF Custom Node
+# ComfyUI-GGUF Custom Node (für GGUF Support falls benötigt)
 if [ ! -d "ComfyUI/custom_nodes/ComfyUI-GGUF" ]; then
     log "📦 Installiere ComfyUI-GGUF Node..."
     cd ComfyUI/custom_nodes
@@ -72,55 +81,70 @@ log "📁 Erstelle Modell-Verzeichnisse..."
 mkdir -p ComfyUI/models/diffusion_models
 mkdir -p ComfyUI/models/text_encoders
 mkdir -p ComfyUI/models/vae
+mkdir -p ComfyUI/models/loras
 mkdir -p ComfyUI/input
 mkdir -p ComfyUI/output
 
-# Lade Modelle
-log "📥 Lade FLUX.2-dev Modelle..."
+# VRAM-Kalkulation für FP8 fusionierte Lightning Version:
+# - qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui.safetensors: ~19 GB
+# - qwen_2.5_vl_7b_fp8_scaled.safetensors:  ~9 GB
+# - qwen_image_vae.safetensors:             ~0.3 GB
+# Total: ~28.3 GB (passt komfortabel in 31.8 GB)
+
+log "📥 Lade Qwen-Image-Edit 2511 Modelle..."
 echo ""
 
-# Q2_K (für Img2Img)
-if [ ! -f "ComfyUI/models/diffusion_models/flux2-dev-Q2_K.gguf" ]; then
-    log "📥 Lade flux2-dev-Q2_K.gguf (12 GB)..."
+# Diffusion Model - FP8 mit bereits fusionierter Lightning LoRA!
+# Dies ist optimal: Lightning bereits integriert, kein separater LoRA-Load nötig
+if [ ! -f "ComfyUI/models/diffusion_models/qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui.safetensors" ]; then
+    log "📥 Lade qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui.safetensors (~19 GB)..."
+    log "   (Lightning LoRA bereits fusioniert - 4 Steps Inferenz)"
     cd ComfyUI/models/diffusion_models
-    huggingface-cli download city96/FLUX.2-dev-gguf flux2-dev-Q2_K.gguf --local-dir .
+    hf download lightx2v/Qwen-Image-Edit-2511-Lightning qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui.safetensors --local-dir .
     cd ../../..
 else
-    log "✅ flux2-dev-Q2_K.gguf bereits vorhanden"
+    log "✅ Diffusion Model (Lightning FP8) bereits vorhanden"
 fi
 
-# Q4_K_M (bessere Qualität)
-if [ ! -f "ComfyUI/models/diffusion_models/flux2-dev-Q4_K_M.gguf" ]; then
-    log "📥 Lade flux2-dev-Q4_K_M.gguf (19 GB)..."
-    cd ComfyUI/models/diffusion_models
-    huggingface-cli download city96/FLUX.2-dev-gguf flux2-dev-Q4_K_M.gguf --local-dir .
-    cd ../../..
-else
-    log "✅ flux2-dev-Q4_K_M.gguf bereits vorhanden"
-fi
-
-# Text Encoder
-if [ ! -f "ComfyUI/models/text_encoders/mistral_3_small_flux2_fp8.safetensors" ]; then
-    log "📥 Lade Mistral Text Encoder FP8 (17 GB)..."
+# Text Encoder (FP8 für VRAM-Optimierung)
+if [ ! -f "ComfyUI/models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors" ]; then
+    log "📥 Lade qwen_2.5_vl_7b_fp8_scaled.safetensors (~9 GB)..."
     cd ComfyUI/models/text_encoders
-    huggingface-cli download Comfy-Org/flux2-dev --include "split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors" --local-dir .
-    mv split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors .
-    rm -rf split_files .cache
+    hf download Comfy-Org/Qwen-Image_ComfyUI split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors --local-dir .
+    # Verschiebe aus split_files
+    if [ -f "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors" ]; then
+        mv split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors .
+        rm -rf split_files .cache 2>/dev/null || true
+    fi
     cd ../../..
 else
-    log "✅ Mistral Text Encoder bereits vorhanden"
+    log "✅ Text Encoder bereits vorhanden"
 fi
 
 # VAE
-if [ ! -f "ComfyUI/models/vae/flux2-vae.safetensors" ]; then
-    log "📥 Lade FLUX.2 VAE (321 MB)..."
+if [ ! -f "ComfyUI/models/vae/qwen_image_vae.safetensors" ]; then
+    log "📥 Lade qwen_image_vae.safetensors (~250 MB)..."
     cd ComfyUI/models/vae
-    huggingface-cli download Comfy-Org/flux2-dev split_files/vae/flux2-vae.safetensors --local-dir .
-    mv split_files/vae/flux2-vae.safetensors .
-    rm -rf split_files .cache
+    hf download Comfy-Org/Qwen-Image_ComfyUI split_files/vae/qwen_image_vae.safetensors --local-dir .
+    # Verschiebe aus split_files
+    if [ -f "split_files/vae/qwen_image_vae.safetensors" ]; then
+        mv split_files/vae/qwen_image_vae.safetensors .
+        rm -rf split_files .cache 2>/dev/null || true
+    fi
     cd ../../..
 else
     log "✅ VAE bereits vorhanden"
+fi
+
+# Optional: Separates Lightning LoRA (nicht benötigt wenn fusioniertes Modell genutzt wird)
+# Nur für Flexibilität - kann mit nicht-Lightning Modellen verwendet werden
+if [ ! -f "ComfyUI/models/loras/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors" ]; then
+    log "📥 Lade Lightning LoRA (optional, für Flexibilität)..."
+    cd ComfyUI/models/loras
+    hf download lightx2v/Qwen-Image-Edit-2511-Lightning Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors --local-dir .
+    cd ../../..
+else
+    log "✅ Lightning LoRA bereits vorhanden"
 fi
 
 # Prüfe Installation
@@ -128,16 +152,34 @@ echo ""
 log "🔍 Prüfe Installation..."
 echo ""
 
-echo "Diffusion Models:"
-ls -lh ComfyUI/models/diffusion_models/*.gguf 2>/dev/null || echo "  Keine gefunden!"
+echo "Diffusion Model (Lightning FP8):"
+ls -lh ComfyUI/models/diffusion_models/qwen_image_edit_2511*.safetensors 2>/dev/null || echo "  ❌ Nicht gefunden!"
 
 echo ""
-echo "Text Encoders:"
-ls -lh ComfyUI/models/text_encoders/*.safetensors 2>/dev/null || echo "  Keine gefunden!"
+echo "Text Encoder:"
+ls -lh ComfyUI/models/text_encoders/qwen_*.safetensors 2>/dev/null || echo "  ❌ Nicht gefunden!"
 
 echo ""
 echo "VAE:"
-ls -lh ComfyUI/models/vae/*.safetensors 2>/dev/null || echo "  Keine gefunden!"
+ls -lh ComfyUI/models/vae/qwen_*.safetensors 2>/dev/null || echo "  ❌ Nicht gefunden!"
+
+echo ""
+echo "Lightning LoRA (optional):"
+ls -lh ComfyUI/models/loras/Qwen-Image-Edit-2511-Lightning*.safetensors 2>/dev/null || echo "  (nicht installiert)"
+
+# VRAM-Berechnung anzeigen
+echo ""
+echo "=============================================="
+echo "  VRAM-Berechnung:"
+echo "=============================================="
+echo "  Diffusion Model (FP8+Lightning): ~19 GB"
+echo "  Text Encoder (FP8):              ~9 GB"
+echo "  VAE:                             ~0.3 GB"
+echo "  ─────────────────────────────────────────"
+echo "  Total:                           ~28.3 GB"
+echo "  Verfügbar:                       31.8 GB ✅"
+echo "  Headroom:                        ~3.5 GB"
+echo "=============================================="
 
 echo ""
 echo "=============================================="
@@ -150,4 +192,14 @@ echo ""
 echo "Oder manuell:"
 echo "  cd ComfyUI && python3 main.py --listen 0.0.0.0 --port 8188 --highvram"
 echo ""
-
+echo "API Verwendung:"
+echo "  from qwen_image_edit_api import QwenImageEditAPI"
+echo "  api = QwenImageEditAPI()"
+echo "  result = api.image_to_image('input.png', 'make it blue')"
+echo ""
+echo "Features:"
+echo "  - 4-Step Lightning Inferenz (schnell!)"
+echo "  - Image-to-Image Editing"
+echo "  - Text-to-Image Generation"
+echo "  - Optimiert für 31.8 GB VRAM"
+echo ""
